@@ -1,22 +1,51 @@
 document.addEventListener('DOMContentLoaded', () => {
+    // DOM Elements
     const loadingEl = document.getElementById('loading');
     const errorContainer = document.getElementById('error-container');
+    const errorMessage = document.getElementById('error-message');
     const pdfContainer = document.getElementById('pdf-container');
     const pdfViewer = document.getElementById('pdf-viewer');
     const downloadBtn = document.getElementById('download-btn');
-    const errorMessage = document.getElementById('error-message');
 
-    // Helper to show error
-    const showError = (message) => {
+    // Generator Elements
+    const generatorContainer = document.getElementById('generator-container');
+    const s3Input = document.getElementById('s3-input');
+    const generateBtn = document.getElementById('generate-btn');
+    const resultArea = document.getElementById('result-area');
+    const shareLinkInput = document.getElementById('share-link');
+    const copyBtn = document.getElementById('copy-btn');
+    const previewLink = document.getElementById('preview-link');
+    const showGeneratorBtn = document.getElementById('show-generator-btn');
+
+    // Helper: Show Error
+    const showError = (message, showGenBtn = false) => {
         loadingEl.classList.add('hidden');
         pdfContainer.classList.add('hidden');
+        generatorContainer.classList.add('hidden');
+
         errorContainer.classList.remove('hidden');
         errorMessage.textContent = message;
         downloadBtn.style.pointerEvents = 'none';
         downloadBtn.style.opacity = '0.5';
+
+        if (showGenBtn && showGeneratorBtn) {
+            showGeneratorBtn.classList.remove('hidden');
+            showGeneratorBtn.onclick = showGenerator;
+        } else if (showGeneratorBtn) {
+            showGeneratorBtn.classList.add('hidden');
+        }
     };
 
-    // Helper to decode Base64 safely
+    // Helper: Show Generator
+    const showGenerator = () => {
+        loadingEl.classList.add('hidden');
+        pdfContainer.classList.add('hidden');
+        errorContainer.classList.add('hidden');
+        generatorContainer.classList.remove('hidden');
+        downloadBtn.style.display = 'none'; // Hide header download button in generator mode
+    };
+
+    // Helper: Safe Base64 Decode
     const safeAtob = (str) => {
         try {
             return atob(str);
@@ -25,49 +54,89 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    // Main logic
+    // Helper: Safe Base64 Encode
+    const safeBtoa = (str) => {
+        try {
+            return btoa(str);
+        } catch (e) {
+            return null;
+        }
+    };
+
+    // --- Generator Logic ---
+    if (generateBtn) {
+        generateBtn.addEventListener('click', () => {
+            const rawUrl = s3Input.value.trim();
+            if (!rawUrl) return;
+
+            const base64Url = safeBtoa(rawUrl);
+            if (!base64Url) {
+                alert("Failed to encode URL.");
+                return;
+            }
+
+            const currentOrigin = window.location.origin + window.location.pathname;
+            const finalLink = `${currentOrigin}?s3Url=${base64Url}`;
+
+            shareLinkInput.value = finalLink;
+            previewLink.href = finalLink;
+            resultArea.classList.remove('hidden');
+        });
+    }
+
+    if (copyBtn) {
+        copyBtn.addEventListener('click', () => {
+            shareLinkInput.select();
+            document.execCommand('copy');
+            const originalText = copyBtn.textContent;
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => {
+                copyBtn.textContent = originalText;
+            }, 2000);
+        });
+    }
+
+    // --- Main Viewer Logic ---
     try {
-        // Get query params
         const urlParams = new URLSearchParams(window.location.search);
         const s3UrlBase64 = urlParams.get('s3Url');
 
+        // Case 1: No URL provided -> Show Generator
         if (!s3UrlBase64) {
-            showError("No document URL provided.");
+            showGenerator();
             return;
         }
 
-        // Decode URL
+        // Case 2: URL provided -> Try to load
         const pdfUrl = safeAtob(s3UrlBase64);
 
         if (!pdfUrl) {
-            showError("Invalid document URL format.");
+            // Check if user possibly passed a raw URL that got broken
+            if (s3UrlBase64.startsWith('http')) {
+                showError("It looks like you passed a raw URL. Please use the generator to create a valid link.", true);
+            } else {
+                showError("Invalid link format. Please create a new link.", true);
+            }
             return;
         }
 
-        // Validate if it looks like a URL (basic check)
+        // Validate protocol
         if (!pdfUrl.startsWith('http')) {
-             console.warn("Decoded URL does not start with http/https:", pdfUrl);
-             // Proceeding anyway as it might be a relative path or other protocol, but logging warning
+            console.warn("Decoded URL does not start with http/https:", pdfUrl);
         }
 
-        // Set iframe source
-        // Google Docs Viewer could be used as fallback for mobile compatibility if needed, 
-        // but direct embedding is requested.
+        // Proceed to load
         pdfViewer.src = pdfUrl;
-
-        // Setup download button
         downloadBtn.href = pdfUrl;
-        
-        // Attempt to extract filename from URL for download attribute
+
+        // Extract filename
         try {
             const urlPath = new URL(pdfUrl).pathname;
             const fileName = urlPath.split('/').pop();
             if (fileName && fileName.toLowerCase().endsWith('.pdf')) {
                 downloadBtn.download = fileName;
             }
-        } catch (e) {
-            // Fallback to default 'document.pdf' already set in HTML
-        }
+        } catch (e) { }
 
         // Handle iframe load
         pdfViewer.onload = () => {
@@ -75,23 +144,22 @@ document.addEventListener('DOMContentLoaded', () => {
             pdfContainer.classList.remove('hidden');
         };
 
-        // Handle iframe error (limited due to cross-origin, but we can try)
         pdfViewer.onerror = () => {
-            showError("Failed to load PDF preview.");
+            showError("Failed to load PDF preview.", true);
         };
 
-        // Fallback: If iframe doesn't trigger onload within reasonable time (e.g., 2s), show it anyway
-        // This is because some browsers/extensions might block onload for PDF plugins
+        // Fallback for load detection
         setTimeout(() => {
             if (!pdfContainer.classList.contains('hidden')) return;
             if (!errorContainer.classList.contains('hidden')) return;
-            
+            if (!generatorContainer.classList.contains('hidden')) return;
+
             loadingEl.classList.add('hidden');
             pdfContainer.classList.remove('hidden');
         }, 2000);
 
     } catch (err) {
         console.error(err);
-        showError("An unexpected error occurred.");
+        showError("An unexpected error occurred.", true);
     }
 });
